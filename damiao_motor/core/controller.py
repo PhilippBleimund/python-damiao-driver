@@ -511,3 +511,5 @@ class DaMiaoController:
         self._stop_polling()
         self.disable_all()
         self.bus.shutdown()
+        if self.logger is not None:
+            self.logger.close()
