@@ -2,6 +2,7 @@
 from .core import (
     DaMiaoMotor,
     DaMiaoController,
+    Logger,
     REGISTER_TABLE,
     RegisterInfo,
     CAN_BAUD_RATE_CODES,
@@ -30,6 +31,7 @@ except ImportError:
 __all__ = [
     "DaMiaoMotor",
     "DaMiaoController",
+    "Logger",
     "REGISTER_TABLE",
     "RegisterInfo",
     "CAN_BAUD_RATE_CODES",

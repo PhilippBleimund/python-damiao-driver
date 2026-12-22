@@ -420,6 +420,17 @@ class DaMiaoMotor:
         """Encode clear error command (clears motor errors like overheating)."""
         return bytes([0xFF] * 7 + [0xFB])
 
+    def _logger(self) -> Any:
+        """Return the controller's logger, or None if logging is off."""
+        controller = getattr(self, "_controller", None)
+        return getattr(controller, "logger", None)
+
+    def _discard_pending_log(self) -> None:
+        """Drop the pending logged command; the next feedback answers another command."""
+        logger = self._logger()
+        if logger is not None:
+            logger.discard(self.motor_id)
+
     # -----------------------
     # Sending CAN frames
     # -----------------------
@@ -492,13 +503,16 @@ class DaMiaoMotor:
             ) from e
 
     def enable(self) -> None:
+        self._discard_pending_log()
         self.send_raw(self.encode_enable_msg())
 
     def disable(self) -> None:
+        self._discard_pending_log()
         self.send_raw(self.encode_disable_msg())
 
     def set_zero_position(self) -> None:
         """Set the current output shaft position to zero."""
+        self._discard_pending_log()
         self.send_raw(self.encode_save_position_zero_msg())
 
     def set_zero_command(self) -> None:
@@ -580,6 +594,7 @@ class DaMiaoMotor:
 
     def clear_error(self) -> None:
         """Clear motor errors (e.g., overheating)."""
+        self._discard_pending_log()
         self.send_raw(self.encode_clear_error_msg())
 
     def _check_motor_status(self) -> None:
@@ -620,7 +635,23 @@ class DaMiaoMotor:
         data = self.encode_cmd_msg(
             target_position, target_velocity, feedforward_torque, stiffness, damping
         )
+        t_send = time.time()
         self.send_raw(data)
+
+        logger = self._logger()
+        if logger is not None:
+            logger.log_send(
+                self.motor_id,
+                t_send,
+                {
+                    "mode": "MIT",
+                    "target_position": target_position,
+                    "target_velocity": target_velocity,
+                    "stiffness": stiffness,
+                    "damping": damping,
+                    "feedforward_torque": feedforward_torque,
+                },
+            )
 
     def send_cmd_pos_vel(
         self,
@@ -644,7 +675,20 @@ class DaMiaoMotor:
         # POS_VEL Mode: CAN ID 0x100 + motor_id
         data = struct.pack("<ff", target_position, velocity_limit)
         arbitration_id = 0x100 + self.motor_id
+        t_send = time.time()
         self.send_raw(data, arbitration_id=arbitration_id)
+
+        logger = self._logger()
+        if logger is not None:
+            logger.log_send(
+                self.motor_id,
+                t_send,
+                {
+                    "mode": "POS_VEL",
+                    "target_position": target_position,
+                    "velocity_limit": velocity_limit,
+                },
+            )
 
     def send_cmd_vel(
         self,
@@ -666,7 +710,16 @@ class DaMiaoMotor:
         # VEL Mode: CAN ID 0x200 + motor_id
         data = struct.pack("<f", target_velocity) + b"\x00" * 4
         arbitration_id = 0x200 + self.motor_id
+        t_send = time.time()
         self.send_raw(data, arbitration_id=arbitration_id)
+
+        logger = self._logger()
+        if logger is not None:
+            logger.log_send(
+                self.motor_id,
+                t_send,
+                {"mode": "VEL", "target_velocity": target_velocity},
+            )
 
     def send_cmd_force_pos(
         self,
@@ -708,7 +761,21 @@ class DaMiaoMotor:
         # Pack: float (4 bytes) + uint16 (2 bytes) + uint16 (2 bytes)
         data = struct.pack("<fHH", target_position, v_des_scaled, i_des_scaled)
         arbitration_id = 0x300 + self.motor_id
+        t_send = time.time()
         self.send_raw(data, arbitration_id=arbitration_id)
+
+        logger = self._logger()
+        if logger is not None:
+            logger.log_send(
+                self.motor_id,
+                t_send,
+                {
+                    "mode": "FORCE_POS",
+                    "target_position": target_position,
+                    "velocity_limit": velocity_limit,
+                    "torque_limit_ratio": torque_limit_ratio,
+                },
+            )
 
     def send_cmd(
         self,
@@ -769,13 +836,18 @@ class DaMiaoMotor:
     # Decode feedback
     # -----------------------
     def process_feedback_frame(
-        self, data: bytes, arbitration_id: int | None = None
+        self,
+        data: bytes,
+        arbitration_id: int | None = None,
+        timestamp: float | None = None,
     ) -> None:
         if is_register_reply(data):
             self.decode_register_reply(data, arbitration_id=arbitration_id)
 
         else:
-            self.decode_sensor_feedback(data, arbitration_id=arbitration_id)
+            self.decode_sensor_feedback(
+                data, arbitration_id=arbitration_id, timestamp=timestamp
+            )
 
     def decode_register_reply(
         self, data: bytes, arbitration_id: int | None = None
@@ -796,7 +868,10 @@ class DaMiaoMotor:
             return
 
     def decode_sensor_feedback(
-        self, data: bytes, arbitration_id: int | None = None
+        self,
+        data: bytes,
+        arbitration_id: int | None = None,
+        timestamp: float | None = None,
     ) -> Dict[str, float]:
         if len(data) != 8:
             raise ValueError("Feedback frame must have length 8")
@@ -821,6 +896,10 @@ class DaMiaoMotor:
             "t_rotor": t_rotor,
         }
         self.state = decoded
+
+        logger = self._logger()
+        if logger is not None:
+            logger.log_reply(self.motor_id, decoded, timestamp)
         return decoded
 
     # -----------------------

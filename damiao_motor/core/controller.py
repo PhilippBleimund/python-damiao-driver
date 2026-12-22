@@ -5,6 +5,7 @@ from typing import Any, Dict, Iterable, Optional
 
 import can
 
+from .logger import Logger
 from .motor import DaMiaoMotor
 
 
@@ -118,6 +119,7 @@ class DaMiaoController:
         bustype: str = "socketcan",
         fd: bool = False,
         bitrate: Optional[int] = None,
+        logger: Optional[Logger] = None,
         **kwargs: Any,
     ) -> None:
         """
@@ -143,6 +145,7 @@ class DaMiaoController:
             bustype: python-can interface name (``"socketcan"`` or ``"gs_usb"``).
             bitrate: CAN bitrate in bits/s.  Required for ``gs_usb``; ignored for
                      ``socketcan`` (bitrate is set at the OS level via ``ip link``).
+            logger: Optional ``Logger`` that records each command with its reply.
             **kwargs: Extra arguments forwarded to ``can.interface.Bus``.
         """
         if bustype == "gs_usb":
@@ -157,6 +160,7 @@ class DaMiaoController:
             bus_kwargs["bitrate"] = bitrate
         self.bus: can.Bus = can.interface.Bus(**bus_kwargs)
         # Keyed by command CAN ID (motor_id)
+        self.logger = logger
         self.motors: Dict[int, DaMiaoMotor] = {}
         # Keyed by logical motor ID (embedded in feedback frame)
         self._motors_by_feedback: Dict[int, DaMiaoMotor] = {}
@@ -385,7 +389,9 @@ class DaMiaoController:
                     continue
 
                 motor.process_feedback_frame(
-                    bytes(msg.data), arbitration_id=msg.arbitration_id
+                    bytes(msg.data),
+                    arbitration_id=msg.arbitration_id,
+                    timestamp=msg.timestamp,
                 )
         except (ValueError, OSError, AttributeError):
             # Bus is closed or invalid, stop polling

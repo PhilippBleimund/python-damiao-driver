@@ -12,10 +12,12 @@ from .motor import (
     KD_MAX,
 )
 from .controller import DaMiaoController
+from .logger import Logger
 
 __all__ = [
     "DaMiaoMotor",
     "DaMiaoController",
+    "Logger",
     "REGISTER_TABLE",
     "RegisterInfo",
     "CAN_BAUD_RATE_CODES",
